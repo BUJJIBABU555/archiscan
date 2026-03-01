@@ -31,12 +31,18 @@ export function parseGitHubUrl(url: string): { owner: string; repo: string } | n
   return null;
 }
 
-export async function fetchRepoInfo(owner: string, repo: string): Promise<RepoInfo> {
+export async function fetchRepoInfo(owner: string, repo: string, token?: string): Promise<RepoInfo> {
+  const headers: Record<string, string> = {
+    'Accept': 'application/vnd.github.v3+json',
+    'User-Agent': 'ArchiScan'
+  };
+  
+  if (token) {
+    headers['Authorization'] = `token ${token}`;
+  }
+  
   const response = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
-    headers: {
-      'Accept': 'application/vnd.github.v3+json',
-      'User-Agent': 'ArchiScan'
-    }
+    headers
   });
   
   if (!response.ok) {
@@ -54,46 +60,62 @@ export async function fetchRepoInfo(owner: string, repo: string): Promise<RepoIn
   };
 }
 
-export async function fetchRepoTree(owner: string, repo: string, branch: string = 'main'): Promise<FileNode[]> {
-  // Try to get the default branch if main doesn't exist
-  let treeSha = branch;
-  
+export async function fetchRepoTree(owner: string, repo: string, branch?: string, token?: string): Promise<FileNode[]> {
+  const headers: Record<string, string> = {
+    'Accept': 'application/vnd.github.v3+json',
+    'User-Agent': 'ArchiScan'
+  };
+
+  if (token) {
+    headers['Authorization'] = `token ${token}`;
+  }
+
+  // Get default branch from repo info if not provided
+  let defaultBranch = branch;
+  if (!defaultBranch) {
+    try {
+      const repoResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers });
+      if (repoResponse.ok) {
+        const repoData = await repoResponse.json();
+        defaultBranch = repoData.default_branch;
+      }
+    } catch (error) {
+      console.error('Error fetching repo info for default branch:', error);
+    }
+    // Fallback to main if we couldn't get default branch
+    defaultBranch = defaultBranch || 'main';
+  }
+
+  // Try to get the tree SHA from the branch
+  let treeSha = defaultBranch;
+
   try {
-    const refResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${branch}`, {
-      headers: {
-        'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'ArchiScan'
-      }
+    const refResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${defaultBranch}`, {
+      headers
     });
-    
-    if (!refResponse.ok) {
-      // Try master branch
-      const masterResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/master`, {
-        headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'ArchiScan'
-        }
-      });
-      
-      if (masterResponse.ok) {
-        const masterData = await masterResponse.json();
-        treeSha = masterData.object.sha;
-      } else {
-        throw new Error('Could not find main or master branch');
-      }
-    } else {
+
+    if (refResponse.ok) {
       const refData = await refResponse.json();
       treeSha = refData.object.sha;
+    } else {
+      // Try common fallback branches
+      const fallbacks = ['main', 'master', 'canary', 'dev', 'develop'];
+      for (const fallback of fallbacks) {
+        if (fallback === defaultBranch) continue;
+        const fallbackResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${fallback}`, { headers });
+        if (fallbackResponse.ok) {
+          const fallbackData = await fallbackResponse.json();
+          treeSha = fallbackData.object.sha;
+          break;
+        }
+      }
     }
   } catch (error) {
     console.error('Error fetching ref:', error);
   }
   
   const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${treeSha}?recursive=1`, {
-    headers: {
-      'Accept': 'application/vnd.github.v3+json',
-      'User-Agent': 'ArchiScan'
-    }
+    headers
   });
   
   if (!response.ok) {
@@ -133,13 +155,36 @@ export async function fetchRepoTree(owner: string, repo: string, branch: string 
   return root;
 }
 
-export async function fetchFileContent(owner: string, repo: string, path: string): Promise<string> {
+export async function fetchFileContent(owner: string, repo: string, path: string, token?: string): Promise<string> {
+  // For private repos, use GitHub API to get content
+  if (token) {
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
+      headers: {
+        'Authorization': `token ${token}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'User-Agent': 'ArchiScan'
+      }
+    });
+    
+    if (!response.ok) {
+      throw new Error(`Failed to fetch file content: ${response.statusText}`);
+    }
+    
+    const data = await response.json();
+    // Content is base64 encoded
+    if (data.content) {
+      return atob(data.content.replace(/\n/g, ''));
+    }
+    throw new Error('No content in response');
+  }
+  
+  // Public repos: use raw.githubusercontent.com
   const response = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/main/${path}`, {
     headers: {
       'User-Agent': 'ArchiScan'
     }
   });
-  
+
   if (!response.ok) {
     // Try master branch
     const masterResponse = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/master/${path}`, {
@@ -147,14 +192,14 @@ export async function fetchFileContent(owner: string, repo: string, path: string
         'User-Agent': 'ArchiScan'
       }
     });
-    
+
     if (!masterResponse.ok) {
       throw new Error(`Failed to fetch file content: ${response.statusText}`);
     }
-    
+
     return masterResponse.text();
   }
-  
+
   return response.text();
 }
 

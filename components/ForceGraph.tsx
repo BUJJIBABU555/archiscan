@@ -2,18 +2,22 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
+import html2canvas from 'html2canvas';
 import { GraphData, GraphNode } from '@/lib/gemini';
 
 interface ForceGraphProps {
   data: GraphData;
   onNodeClick?: (node: GraphNode) => void;
+  repoName?: string;
 }
 
-export default function ForceGraph({ data, onNodeClick }: ForceGraphProps) {
+export default function ForceGraph({ data, onNodeClick, repoName }: ForceGraphProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const graphRef = useRef<HTMLDivElement>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
+  const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
     if (containerRef.current) {
@@ -231,8 +235,63 @@ export default function ForceGraph({ data, onNodeClick }: ForceGraphProps) {
     };
   }, [data, dimensions, onNodeClick]);
 
+  const handleExport = async () => {
+    if (!containerRef.current) return;
+    
+    setIsExporting(true);
+    try {
+      // Wait a moment for any animations to settle
+      await new Promise(resolve => setTimeout(resolve, 500));
+      
+      const canvas = await html2canvas(containerRef.current, {
+        backgroundColor: '#0f172a', // Match the dark background
+        scale: 2, // High resolution
+        logging: false,
+        useCORS: true,
+        allowTaint: true,
+      });
+      
+      // Convert to PNG and download
+      const link = document.createElement('a');
+      const timestamp = new Date().toISOString().split('T')[0];
+      const filename = repoName 
+        ? `archiscan-${repoName}-${timestamp}.png`
+        : `archiscan-${timestamp}.png`;
+      
+      link.download = filename;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    } catch (error) {
+      console.error('Export failed:', error);
+      alert('Failed to export image. Please try again.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div ref={containerRef} className="relative w-full h-full">
+      {/* Export Button */}
+      <button
+        onClick={handleExport}
+        disabled={isExporting}
+        className="absolute top-4 right-4 z-10 px-4 py-2 bg-slate-800/90 backdrop-blur-sm border border-slate-700 rounded-lg text-sm text-white hover:bg-slate-700 transition-all flex items-center gap-2 shadow-lg disabled:opacity-50"
+      >
+        {isExporting ? (
+          <>
+            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            <span>Exporting...</span>
+          </>
+        ) : (
+          <>
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            <span>Export PNG</span>
+          </>
+        )}
+      </button>
+
       <svg
         ref={svgRef}
         width={dimensions.width}

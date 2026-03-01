@@ -1,4 +1,5 @@
 import { FileNode } from './github';
+import { callGroqWithFallback } from './groq-fallback';
 
 export interface ArchitectureSummary {
   projectName: string;
@@ -38,47 +39,24 @@ export interface GraphData {
   links: GraphLink[];
 }
 
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const MODEL = 'llama-3.3-70b-versatile';
-
 export async function analyzeWithAI(
-  apiKey: string,
   repoInfo: { owner: string; repo: string; description: string; language: string },
   fileTree: FileNode[],
   importantFiles: { path: string; content: string }[]
 ): Promise<ArchitectureSummary> {
   const prompt = buildAnalysisPrompt(repoInfo, fileTree, importantFiles);
-  
-  const response = await fetch(GROQ_API_URL, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{
-        role: 'user',
-        content: prompt
-      }],
-      temperature: 0.2,
-      max_tokens: 2048,
-    })
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Groq API error: ${error}`);
+
+  const result = await callGroqWithFallback(
+    [{ role: 'user', content: prompt }],
+    0.2,
+    2048
+  );
+
+  if (!result.success) {
+    throw new Error(result.error);
   }
-  
-  const data = await response.json();
-  const text = data.choices?.[0]?.message?.content;
-  
-  if (!text) {
-    throw new Error('No response from Groq API');
-  }
-  
-  return parseAnalysisResponse(text, repoInfo.repo);
+
+  return parseAnalysisResponse(result.content, repoInfo.repo);
 }
 
 function buildAnalysisPrompt(
@@ -213,11 +191,14 @@ export function generateGraphData(
     
     // Add files in component
     for (const file of component.files.slice(0, 5)) {
-      const fileId = `file-${component.name}-${file}`;
+      // Use base64 encoding to safely store path in ID
+      const fileId = `file-${btoa(file).replace(/=/g, '')}`;
+      const fileName = file.split('/').pop() || file;
       const fileNode: GraphNode = {
         id: fileId,
-        name: file,
+        name: fileName,
         type: 'file',
+        description: file, // Store full path in description
         size: 15,
         group: groupCounter
       };

@@ -2,7 +2,12 @@
 
 import React, { useState } from 'react';
 import ForceGraph from '@/components/ForceGraph';
-import { GraphData } from '@/lib/gemini';
+import FileContentPreview from '@/components/FileContentPreview';
+import AIChat from '@/components/AIChat';
+import CompareInputModal from '@/components/CompareInputModal';
+import ComparisonView from '@/components/ComparisonView';
+import GitHubTokenInput from '@/components/GitHubTokenInput';
+import { GraphData, GraphNode } from '@/lib/gemini';
 import { ArchitectureSummary } from '@/lib/gemini';
 import { FileNode } from '@/lib/github';
 
@@ -26,6 +31,13 @@ export default function Home() {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState<'graph' | 'summary' | 'files'>('graph');
+  const [previewFile, setPreviewFile] = useState<{ path: string; name: string } | null>(null);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [comparisonResult, setComparisonResult] = useState<any>(null);
+  const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
+  const [githubToken, setGithubToken] = useState<string>('');
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,6 +57,12 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok) {
+        // Check if it's a private repo error
+        if (data.isPrivate) {
+          setIsTokenModalOpen(true);
+          setLoading(false);
+          return;
+        }
         throw new Error(data.error || 'Failed to analyze repository');
       }
 
@@ -53,6 +71,46 @@ export default function Home() {
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAnalyzeWithToken = async (token: string) => {
+    setGithubToken(token);
+    setIsTokenModalOpen(false);
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, token }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to analyze repository');
+      }
+
+      setResult(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleNodeClick = (node: GraphNode) => {
+    // Only open preview for file types
+    if (node.type === 'file' && result) {
+      // The full path is stored in the node's description field
+      if (node.description) {
+        setPreviewFile({ path: node.description, name: node.name });
+      } else {
+        // Fallback: use node name
+        setPreviewFile({ path: node.name, name: node.name });
+      }
     }
   };
 
@@ -187,14 +245,34 @@ export default function Home() {
                   </h3>
                   <p className="text-slate-400 max-w-2xl">{result.summary.description}</p>
                 </div>
-                <div className="flex items-center gap-4 text-sm">
-                  <div className="flex items-center gap-1 text-slate-300">
-                    <span>⭐</span>
-                    <span>{result.repoInfo.stars.toLocaleString()}</span>
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1 text-slate-300 text-sm">
+                      <span>⭐</span>
+                      <span>{result.repoInfo.stars.toLocaleString()}</span>
+                    </div>
+                    <div className="px-3 py-1 bg-slate-800 rounded-full text-slate-300 text-sm">
+                      {result.repoInfo.language}
+                    </div>
                   </div>
-                  <div className="px-3 py-1 bg-slate-800 rounded-full text-slate-300">
-                    {result.repoInfo.language}
-                  </div>
+                  <button
+                    onClick={() => setIsCompareModalOpen(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-medium rounded-full transition-all shadow-lg hover:shadow-emerald-500/25"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                    </svg>
+                    Compare with another repo
+                  </button>
+                  <button
+                    onClick={() => setIsChatOpen(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white text-sm font-medium rounded-full transition-all shadow-lg hover:shadow-violet-500/25"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                    </svg>
+                    Talk to Repo
+                  </button>
                 </div>
               </div>
 
@@ -234,7 +312,7 @@ export default function Home() {
             {/* Tab Content */}
             <div className="h-[600px]">
               {activeTab === 'graph' && (
-                <ForceGraph data={result.graphData} />
+                <ForceGraph data={result.graphData} onNodeClick={handleNodeClick} repoName={result.repoInfo.repo} />
               )}
 
               {activeTab === 'summary' && (
@@ -296,7 +374,10 @@ export default function Home() {
 
               {activeTab === 'files' && (
                 <div className="h-full overflow-auto p-6">
-                  <FileTreeViewer nodes={result.fileTree} />
+                  <FileTreeViewer 
+                    nodes={result.fileTree} 
+                    onFileClick={(path, name) => setPreviewFile({ path, name })}
+                  />
                 </div>
               )}
             </div>
@@ -337,11 +418,94 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      {/* File Content Preview Modal */}
+      {previewFile && result && (
+        <FileContentPreview
+          owner={result.repoInfo.owner}
+          repo={result.repoInfo.repo}
+          filePath={previewFile.path}
+          fileName={previewFile.name}
+          onClose={() => setPreviewFile(null)}
+        />
+      )}
+
+      {/* AI Chat Panel */}
+      {isChatOpen && result && (
+        <AIChat
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          context={{
+            repoName: result.summary.projectName,
+            description: result.summary.description,
+            techStack: result.summary.techStack,
+            architecture: result.summary.architecture,
+            entryPoints: result.summary.entryPoints,
+            keyComponents: result.summary.keyComponents,
+          }}
+        />
+      )}
+
+      {/* Compare Input Modal */}
+      {result && (
+        <CompareInputModal
+          isOpen={isCompareModalOpen}
+          onClose={() => setIsCompareModalOpen(false)}
+          onSubmit={async (compareUrl) => {
+            setCompareLoading(true);
+            try {
+              const response = await fetch('/api/compare', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ repo1Url: url, repo2Url: compareUrl }),
+              });
+              const data = await response.json();
+              if (response.ok) {
+                setComparisonResult(data);
+                setIsCompareModalOpen(false);
+              } else {
+                alert(data.error || 'Comparison failed');
+              }
+            } catch (err) {
+              alert('Failed to compare repositories');
+            } finally {
+              setCompareLoading(false);
+            }
+          }}
+          firstRepoName={result.summary.projectName}
+          isLoading={compareLoading}
+        />
+      )}
+
+      {/* Comparison View */}
+      {comparisonResult && (
+        <ComparisonView
+          repo1={comparisonResult.repo1}
+          repo2={comparisonResult.repo2}
+          comparisonAnalysis={comparisonResult.comparisonAnalysis}
+          onClose={() => setComparisonResult(null)}
+        />
+      )}
+
+      {/* GitHub Token Input Modal */}
+      <GitHubTokenInput
+        isOpen={isTokenModalOpen}
+        onClose={() => setIsTokenModalOpen(false)}
+        onSubmit={handleAnalyzeWithToken}
+        repoUrl={url}
+      />
     </main>
   );
 }
 
-function FileTreeViewer({ nodes, level = 0 }: { nodes: FileNode[]; level?: number }) {
+interface FileTreeViewerProps {
+  nodes: FileNode[];
+  level?: number;
+  parentPath?: string;
+  onFileClick?: (path: string, name: string) => void;
+}
+
+function FileTreeViewer({ nodes, level = 0, parentPath = '', onFileClick }: FileTreeViewerProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const toggle = (name: string) => {
@@ -354,6 +518,15 @@ function FileTreeViewer({ nodes, level = 0 }: { nodes: FileNode[]; level?: numbe
     setExpanded(newExpanded);
   };
 
+  const handleClick = (node: FileNode) => {
+    if (node.type === 'dir') {
+      toggle(node.name);
+    } else if (onFileClick) {
+      const fullPath = parentPath ? `${parentPath}/${node.name}` : node.name;
+      onFileClick(fullPath, node.name);
+    }
+  };
+
   return (
     <div className="font-mono text-sm">
       {nodes.map((node, idx) => (
@@ -361,7 +534,7 @@ function FileTreeViewer({ nodes, level = 0 }: { nodes: FileNode[]; level?: numbe
           <div
             className="flex items-center gap-2 py-1 hover:bg-slate-800/50 rounded px-2 cursor-pointer"
             style={{ paddingLeft: `${level * 20 + 8}px` }}
-            onClick={() => node.type === 'dir' && toggle(node.name)}
+            onClick={() => handleClick(node)}
           >
             {node.type === 'dir' ? (
               <>
@@ -386,7 +559,12 @@ function FileTreeViewer({ nodes, level = 0 }: { nodes: FileNode[]; level?: numbe
             )}
           </div>
           {node.type === 'dir' && expanded.has(node.name) && node.children && (
-            <FileTreeViewer nodes={node.children} level={level + 1} />
+            <FileTreeViewer 
+              nodes={node.children} 
+              level={level + 1} 
+              parentPath={parentPath ? `${parentPath}/${node.name}` : node.name}
+              onFileClick={onFileClick}
+            />
           )}
         </div>
       ))}
